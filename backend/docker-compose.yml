@@ -1,0 +1,102 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: insureai-postgres
+    environment:
+      POSTGRES_DB: ${DB_NAME:-insureai}
+      POSTGRES_USER: ${DB_USER:-insureai_user}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-insureai_password}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./scripts/01-init-schema.sql:/docker-entrypoint-initdb.d/01-init-schema.sql
+    networks:
+      - insureai-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-insureai_user}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  auth-service:
+    build:
+      context: ./auth-service
+      dockerfile: Dockerfile
+    container_name: insureai-auth
+    ports:
+      - "8001:8001"
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/insureai
+      DB_USER: ${DB_USER:-insureai_user}
+      DB_PASSWORD: ${DB_PASSWORD:-insureai_password}
+      JWT_SECRET: ${JWT_SECRET:-your_super_secret_jwt_key_min_256_chars_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx}
+      JWT_EXPIRY: ${JWT_EXPIRY:-900000}
+      JWT_REFRESH_EXPIRY: ${JWT_REFRESH_EXPIRY:-604800000}
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-dev}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - insureai-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8001/api/auth/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  policy-service:
+    build:
+      context: ./policy-service
+      dockerfile: Dockerfile
+    container_name: insureai-policy
+    ports:
+      - "8002:8002"
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/insureai
+      DB_USER: ${DB_USER:-insureai_user}
+      DB_PASSWORD: ${DB_PASSWORD:-insureai_password}
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-dev}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - insureai-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8002/api/policies/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  claims-service:
+    build:
+      context: ./claims-service
+      dockerfile: Dockerfile
+    container_name: insureai-claims
+    ports:
+      - "8003:8003"
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/insureai
+      DB_USER: ${DB_USER:-insureai_user}
+      DB_PASSWORD: ${DB_PASSWORD:-insureai_password}
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-dev}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - insureai-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8003/api/claims/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres_data:
+    driver: local
+
+networks:
+  insureai-network:
+    driver: bridge
